@@ -1,0 +1,246 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>睡眠サイクル REM質トラッカー</title>
+<script src="https://cdn.tailwindcss.com"></script>
+</head>
+<body class="bg-gray-950 text-white min-h-screen p-4">
+<div class="max-w-3xl mx-auto">
+  <h1 class="text-2xl font-bold text-center mb-1">😴 睡眠サイクル REM質トラッカー</h1>
+  <p class="text-gray-400 text-sm text-center mb-4">90分サイクル理論に基づく睡眠分析</p>
+
+  <div class="grid grid-cols-1 md:grid-cols-2 gap-4 mb-4">
+    <div class="bg-gray-800 rounded-lg p-4">
+      <h2 class="font-semibold text-yellow-300 mb-3">今夜の睡眠を記録</h2>
+      <div class="space-y-3">
+        <div>
+          <label class="block text-sm mb-1" for="sleepTime">就寝時刻</label>
+          <input type="time" id="sleepTime" value="23:00" class="w-full bg-gray-700 rounded px-3 py-2" aria-label="就寝時刻">
+        </div>
+        <div>
+          <label class="block text-sm mb-1" for="wakeTime">起床時刻</label>
+          <input type="time" id="wakeTime" value="07:00" class="w-full bg-gray-700 rounded px-3 py-2" aria-label="起床時刻">
+        </div>
+        <div>
+          <label class="block text-sm mb-1" for="quality">睡眠の質: <span id="qualityVal" class="text-yellow-300">3</span>/5</label>
+          <input type="range" id="quality" min="1" max="5" value="3" class="w-full" aria-label="睡眠の質 1〜5">
+        </div>
+        <div>
+          <label class="block text-sm mb-1" for="notes">メモ</label>
+          <input type="text" id="notes" placeholder="夢を見た、途中で目が覚めた..." class="w-full bg-gray-700 rounded px-3 py-2 text-sm" aria-label="睡眠メモ">
+        </div>
+        <button id="saveBtn" class="w-full bg-blue-600 hover:bg-blue-700 py-2 rounded font-semibold transition" aria-label="睡眠データを保存">💾 保存</button>
+      </div>
+    </div>
+
+    <div class="bg-gray-800 rounded-lg p-4">
+      <h2 class="font-semibold text-yellow-300 mb-3">最適な目覚め時刻</h2>
+      <div id="wakeOptions" class="space-y-2">
+        <p class="text-gray-400 text-sm">就寝・起床時刻を入力してください</p>
+      </div>
+      <div id="analysisResult" class="mt-3 space-y-2"></div>
+    </div>
+  </div>
+
+  <div class="bg-gray-800 rounded-lg p-4 mb-4">
+    <h2 class="font-semibold text-yellow-300 mb-3">睡眠サイクル可視化</h2>
+    <canvas id="cycleChart" height="120" class="w-full" aria-label="睡眠サイクルグラフ"></canvas>
+    <div class="flex gap-4 text-xs text-gray-400 mt-2">
+      <span class="flex items-center gap-1"><span class="w-3 h-2 bg-blue-900 rounded-sm inline-block"></span>深い睡眠 (N3)</span>
+      <span class="flex items-center gap-1"><span class="w-3 h-2 bg-indigo-600 rounded-sm inline-block"></span>浅い睡眠 (N2)</span>
+      <span class="flex items-center gap-1"><span class="w-3 h-2 bg-purple-500 rounded-sm inline-block"></span>REM睡眠</span>
+      <span class="flex items-center gap-1"><span class="w-3 h-2 bg-gray-500 rounded-sm inline-block"></span>覚醒</span>
+    </div>
+  </div>
+
+  <div class="bg-gray-800 rounded-lg p-4">
+    <h2 class="font-semibold text-yellow-300 mb-3">週間睡眠グラフ</h2>
+    <canvas id="weekChart" height="150" class="w-full" aria-label="週間睡眠グラフ"></canvas>
+  </div>
+</div>
+
+<script>
+const LS_KEY='sleep_tracker_data';
+let records=JSON.parse(localStorage.getItem(LS_KEY)||'[]');
+
+function save() { localStorage.setItem(LS_KEY,JSON.stringify(records)); }
+
+document.getElementById('quality').addEventListener('input',function(){
+  document.getElementById('qualityVal').textContent=this.value;
+});
+
+function timeToMinutes(t) {
+  const [h,m]=t.split(':').map(Number);
+  return h*60+m;
+}
+
+function minutesToTime(m) {
+  const h=Math.floor(((m%1440)+1440)%1440/60);
+  const min=((m%1440)+1440)%1440%60;
+  return `${String(h).padStart(2,'0')}:${String(min).padStart(2,'0')}`;
+}
+
+function calcSleep() {
+  const sleep=timeToMinutes(document.getElementById('sleepTime').value);
+  const wake=timeToMinutes(document.getElementById('wakeTime').value);
+  let duration=wake-sleep;
+  if(duration<0) duration+=1440;
+  const cycles=Math.floor(duration/90);
+  const remPct=Math.round(cycles*20/duration*100||0);
+
+  const opts=document.getElementById('wakeOptions');
+  opts.innerHTML=`<p class="text-sm text-gray-300 mb-2">睡眠時間: <span class="text-white font-bold">${Math.floor(duration/60)}時間${duration%60}分</span> (${cycles}サイクル)</p>`;
+  const awakeTimes=[];
+  for(let c=3;c<=7;c++) {
+    const wakeMinutes=sleep+c*90;
+    const t=minutesToTime(wakeMinutes);
+    const div=document.createElement('div');
+    const quality=c>=4&&c<=5?'bg-green-900 border-green-600':'bg-gray-700 border-gray-600';
+    div.className=`flex justify-between items-center p-2 rounded border ${quality}`;
+    div.innerHTML=`<span class="text-sm">${c}サイクル目 — <strong>${t}</strong></span><span class="text-xs text-gray-400">${c*90}分後${c===4||c===5?' 🌟推奨':''}</span>`;
+    opts.appendChild(div);
+    awakeTimes.push({cycles:c,time:t});
+  }
+
+  document.getElementById('analysisResult').innerHTML=`
+    <div class="text-xs text-gray-400 mt-2">
+      <div>推定REMサイクル数: <span class="text-purple-300 font-bold">${cycles}</span></div>
+      <div>推定REM割合: <span class="text-purple-300 font-bold">${remPct}%</span></div>
+      <div class="mt-1 text-gray-500">* 90分サイクル理論に基づく推定値</div>
+    </div>`;
+
+  drawCycleChart(sleep, duration, cycles);
+}
+
+function drawCycleChart(sleepMin, duration, cycles) {
+  const canvas=document.getElementById('cycleChart');
+  const W=canvas.parentElement.clientWidth-32;
+  canvas.width=W; canvas.height=120;
+  const ctx=canvas.getContext('2d');
+  const pad={l:40,r:10,t:10,b:25};
+  const cW=W-pad.l-pad.r, cH=120-pad.t-pad.b;
+  ctx.fillStyle='#1f2937'; ctx.fillRect(0,0,W,120);
+
+  // Stage heights (0=REM, 1=Awake, 2=N2, 3=N3)
+  const stageH={awake:0,rem:cH*0.25,n2:cH*0.5,n3:cH};
+  const stageColors={awake:'#6b7280',rem:'#a855f7',n2:'#4f46e5',n3:'#1e3a8a'};
+
+  // Simulate sleep stages per cycle
+  const segsPerMin=cW/duration;
+  for(let c=0;c<cycles;c++) {
+    const startMin=c*90, endMin=(c+1)*90;
+    // N3: first 20min, N2: 20min, REM: last 20min (each cycle shifts)
+    const n3End=Math.min(20,90);
+    const n2End=Math.min(50,90);
+    const remPct=Math.min(20+(c*5),35)/90;
+
+    const segments=[
+      {from:0,to:n3End/90,stage:'n3'},
+      {from:n3End/90,to:(1-remPct),stage:'n2'},
+      {from:(1-remPct),to:1,stage:'rem'},
+    ];
+    segments.forEach(seg=>{
+      const x=pad.l+(startMin+seg.from*90)*segsPerMin;
+      const w=(seg.to-seg.from)*90*segsPerMin;
+      const h=stageColors[seg.stage]==='#6b7280'?10:cH*(1-stageH[seg.stage]/cH)*0.8+10;
+      const y=pad.t+cH-(h);
+      ctx.fillStyle=stageColors[seg.stage];
+      ctx.fillRect(x,y,w-1,h);
+    });
+  }
+
+  // Time labels
+  ctx.fillStyle='#9ca3af'; ctx.font='10px sans-serif';
+  for(let i=0;i<=cycles;i++) {
+    const x=pad.l+i*90*segsPerMin;
+    const t=minutesToTime(sleepMin+i*90);
+    ctx.fillText(t,x-14,120-6);
+  }
+
+  // Stage labels
+  ctx.fillStyle='#9ca3af'; ctx.font='10px sans-serif';
+  ctx.fillText('REM',2,pad.t+cH*0.15);
+  ctx.fillText('浅',2,pad.t+cH*0.55);
+  ctx.fillText('深',2,pad.t+cH*0.9);
+}
+
+function drawWeekChart() {
+  const canvas=document.getElementById('weekChart');
+  const W=canvas.parentElement.clientWidth-32;
+  canvas.width=W; canvas.height=150;
+  const ctx=canvas.getContext('2d');
+  const pad={l:50,r:10,t:15,b:30};
+  const cW=W-pad.l-pad.r, cH=150-pad.t-pad.b;
+  ctx.fillStyle='#1f2937'; ctx.fillRect(0,0,W,150);
+
+  const last7=records.slice(-7);
+  if(last7.length===0) {
+    ctx.fillStyle='#6b7280'; ctx.font='14px sans-serif';
+    ctx.fillText('データがありません', pad.l+cW/2-60, pad.t+cH/2);
+    return;
+  }
+
+  const maxH=10;
+  ctx.strokeStyle='#374151'; ctx.lineWidth=1;
+  for(let i=0;i<=4;i++) {
+    const y=pad.t+i*cH/4;
+    ctx.beginPath(); ctx.moveTo(pad.l,y); ctx.lineTo(pad.l+cW,y); ctx.stroke();
+    ctx.fillStyle='#6b7280'; ctx.font='10px sans-serif';
+    ctx.fillText((maxH*(1-i/4)).toFixed(0)+'h',2,y+4);
+  }
+
+  const barW=Math.min(40,cW/Math.max(last7.length,1)*0.7);
+  last7.forEach((r,i)=>{
+    const x=pad.l+i*(cW/last7.length)+cW/(last7.length*2)-barW/2;
+    const hours=r.duration/60;
+    const h=(hours/maxH)*cH;
+    const y=pad.t+cH-h;
+    const qualColor=['#374151','#ef4444','#f59e0b','#eab308','#22c55e','#3b82f6'][r.quality||3];
+    ctx.fillStyle=qualColor;
+    ctx.fillRect(x,y,barW,h);
+    ctx.fillStyle='#9ca3af'; ctx.font='10px sans-serif';
+    const d=new Date(r.date);
+    ctx.fillText(`${d.getMonth()+1}/${d.getDate()}`,x,150-6);
+    ctx.fillStyle='white'; ctx.fillText(`${hours.toFixed(1)}h`,x+2,y-3);
+  });
+
+  // Recommended 7-9h band
+  const y7=pad.t+cH-(7/maxH)*cH, y8=pad.t+cH-(8/maxH)*cH;
+  ctx.fillStyle='rgba(34,197,94,0.1)';
+  ctx.fillRect(pad.l,y8,cW,y7-y8);
+  ctx.strokeStyle='rgba(34,197,94,0.4)'; ctx.setLineDash([4,3]); ctx.lineWidth=1;
+  ctx.beginPath(); ctx.moveTo(pad.l,y7); ctx.lineTo(pad.l+cW,y7); ctx.stroke();
+  ctx.beginPath(); ctx.moveTo(pad.l,y8); ctx.lineTo(pad.l+cW,y8); ctx.stroke();
+  ctx.setLineDash([]);
+  ctx.fillStyle='rgba(34,197,94,0.7)'; ctx.font='10px sans-serif';
+  ctx.fillText('推奨7-8h',pad.l+2,y8-2);
+}
+
+document.getElementById('saveBtn').addEventListener('click',()=>{
+  const sleepT=document.getElementById('sleepTime').value;
+  const wakeT=document.getElementById('wakeTime').value;
+  let dur=timeToMinutes(wakeT)-timeToMinutes(sleepT);
+  if(dur<0) dur+=1440;
+  records.push({
+    date:new Date().toISOString(),
+    sleep:sleepT, wake:wakeT, duration:dur,
+    quality:parseInt(document.getElementById('quality').value),
+    notes:document.getElementById('notes').value
+  });
+  save();
+  calcSleep();
+  drawWeekChart();
+  const btn=document.getElementById('saveBtn');
+  btn.textContent='✓ 保存しました！';
+  setTimeout(()=>btn.textContent='💾 保存',2000);
+});
+
+['sleepTime','wakeTime'].forEach(id=>document.getElementById(id).addEventListener('change',calcSleep));
+
+calcSleep();
+drawWeekChart();
+</script>
+</body>
+</html>
